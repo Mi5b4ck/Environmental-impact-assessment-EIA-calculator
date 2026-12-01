@@ -14,7 +14,7 @@ High impacts call for control or mitigation measures.
 
 ## Features
 
-- Sign in with email and password; no email service needed
+- Sign in with a username and password only; no email needed
 - Live co-editing, like Canva: several people can edit the same assessment, even the same impact, at once; every change saves instantly and appears for everyone within a second
 - Presence: see who's online, who's viewing an assessment, and who's editing which impact or field
 - Canva-style sharing: the creator decides who can view and who can edit
@@ -37,7 +37,7 @@ High impacts call for control or mitigation measures.
 |---|---|
 | `index.html` | The app, connected to Supabase for shared records and sign-in |
 | `supabase-setup.sql` | Creates the database tables, access rules and evidence storage |
-| `make-me-owner.sql` | Makes your account the app owner (run once, with your email) |
+| `make-me-owner.sql` | Makes your account the app owner (run once, with your username) |
 | `offline.html` | A standalone copy that saves in the browser only, with backup and import |
 
 ## Scoring criteria
@@ -125,14 +125,17 @@ Each person's dashboard (filters, charts, chart settings) and compare selection 
 
 ## Managing users
 
-- People create their own account in the app. Anyone with the link can register, so share it only with your team, or switch off **Allow new users to sign up** under Authentication once everyone has joined.
+- People create their own account in the app with a **username and password**; no email is asked for. Behind the scenes Supabase needs an email per account, so the app uses a private placeholder, `username@users.eia-assessor.app`, which is never shown and never sent mail. This is why **Confirm email** must stay off.
+- Usernames are 3–30 characters (letters, numbers, dots, dashes, underscores), are not case-sensitive, and can't be changed. The display name can be changed under **Account**.
+- Accounts created before usernames were introduced are switched over by `supabase-setup.sql`: each gets a username from the part of its email before the @ (a number is added if taken), and the script lists everyone's username at the end. The original emails are kept in the `account_emails` table, which app users can't read.
+- Anyone with the link can register, so share it only with your team, or switch off **Allow new users to sign up** under Authentication once everyone has joined.
 - Signed-in users can change their display name and password under **Account**.
-- Because no emails are sent, there is no "forgot password" email. To reset someone's password, run this in the Supabase SQL Editor, replacing the email and the new password:
+- Because no emails are sent, there is no "forgot password" email. To reset someone's password, run this in the Supabase SQL Editor, replacing the username and the new password:
 
 ```sql
 update auth.users
-set encrypted_password = crypt('NewPassword123', gen_salt('bf'))
-where email = 'person@example.com';
+set encrypted_password = extensions.crypt('NewPassword123', extensions.gen_salt('bf'))
+where email = lower('their-username') || '@users.eia-assessor.app';
 ```
 
 Then tell them the new password and ask them to change it under **Account**.

@@ -971,7 +971,7 @@ function shareSheet(a){
   let general = sh.access==="private" ? "restricted" : sh.access==="edit" ? "edit" : "view";
   let hits = [], active = -1, qTimer, reqNo = 0;
   const err = m => { const e = $("#sh-err"); e.textContent = m||""; e.hidden = !m; };
-  const sub = id => S.userEmails[id] ? `<small>${esc(S.userEmails[id])}</small>` : "";
+  const sub = id => { const h = S.userEmails[id] || usernameOf(id); return h ? `<small>@${esc(h)}</small>` : ""; };
   const draw = () => {
     $("#sh-people").innerHTML = `<div class="sh-person">${avatarHTML(a.owner, nameOf(a.owner))}<div class="sh-name">${esc(nameOf(a.owner))}<small>You</small></div><span class="sh-fixed">Creator</span></div>`
       + (people.length ? people.map((p,ix)=>`<div class="sh-person">${avatarHTML(p.id, nameOf(p.id))}<div class="sh-name">${esc(nameOf(p.id))}${sub(p.id)}</div>
@@ -1008,7 +1008,7 @@ function shareSheet(a){
     const box = $("#sh-sug"), taken = new Set([a.owner, ...people.map(p=>p.id)]);
     const list = hits.filter(h=>!taken.has(h.id));
     if (active >= list.length) active = list.length - 1;
-    box.innerHTML = list.length ? list.map((h,ix)=>`<button type="button" role="option" data-pick="${esc(h.id)}" aria-selected="${ix===active}">${avatarHTML(h.id, h.name||h.email)}<span class="sh-hit"><b>${esc(h.name||h.email||"Unnamed user")}</b>${h.email?`<small>${esc(h.email)}</small>`:""}</span><span class="sh-add-ic">${ICON.plus}</span></button>`).join("")
+    box.innerHTML = list.length ? list.map((h,ix)=>`<button type="button" role="option" data-pick="${esc(h.id)}" aria-selected="${ix===active}">${avatarHTML(h.id, h.name||h.email)}<span class="sh-hit"><b>${esc(h.name||h.email||"Unnamed user")}</b>${h.email?`<small>@${esc(h.email)}</small>`:""}</span><span class="sh-add-ic">${ICON.plus}</span></button>`).join("")
       : `<p>${hits.length ? (hits.length===1 ? esc(hits[0].name||hits[0].email) + " already has access." : "Everyone who matches already has access.") : $("#sh-q").value.trim() ? "No one matches. People need an account in this app first." : "No one else has an account yet."}</p>`;
     box.hidden = false;
     box.querySelectorAll("[data-pick]").forEach(b=>b.addEventListener("mousedown", e=>{ e.preventDefault(); addPerson(b.dataset.pick); }));
@@ -1021,8 +1021,9 @@ function shareSheet(a){
       if (error){ if (/search_app_users|function|PGRST202/i.test((error.message||"")+" "+(error.code||""))) S.noUserSearch = true; }
       else list = (data||[]).map(r=>({id:r.id, name:r.display_name||"", email:r.email||""}));
     }
-    if (!list){ const nq = norm(q); list = Object.values(S.sbProfiles||{}).filter(p=>p.id!==S.meId && p.name && (!nq || norm(p.name).includes(nq))).map(p=>({id:p.id, name:p.name, email:S.userEmails[p.id]||""})).sort((x,y)=>x.name.localeCompare(y.name)).slice(0,50); }
+    if (!list){ const nq = norm(q); list = Object.values(S.sbProfiles||{}).filter(p=>p.id!==S.meId && p.name && (!nq || norm(p.name).includes(nq) || norm(p.username||"").includes(nq.replace(/^@/,"")))).map(p=>({id:p.id, name:p.name, email:p.username||""})).sort((x,y)=>x.name.localeCompare(y.name)).slice(0,50); }
     if (my !== reqNo) return;
+    list.forEach(h=>{ h.email = h.email && h.email.includes("@") ? handleOf(h.email) : (h.email||""); });
     list.forEach(h=>{ if (h.email) S.userEmails[h.id] = h.email; if (!S.sbProfiles[h.id]) S.sbProfiles[h.id] = {id:h.id, name:h.name||h.email, avatarUrl:""}; else if (!S.sbProfiles[h.id].name && h.name) S.sbProfiles[h.id].name = h.name; });
     hits = list; active = list.length ? 0 : -1; drawHits();
   };
@@ -1037,7 +1038,7 @@ function shareSheet(a){
     <div class="sheet-h"><h3>Share “${esc(a.title)}”</h3><button class="icon-btn" data-close aria-label="Close">${ICON.close}</button></div>
     <div class="sheet-b" data-noautofocus>
       <div class="field"><span class="lbl">Add people</span>
-        <div class="sh-add"><div class="sh-search">${ICON.search}<input id="sh-q" placeholder="Search by name or email" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="sh-sug" aria-label="Search people"></div>
+        <div class="sh-add"><div class="sh-search">${ICON.search}<input id="sh-q" placeholder="Search by name or username" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="sh-sug" aria-label="Search people"></div>
           <select id="sh-role" aria-label="Access for people you add"><option value="edit">Can edit</option><option value="view">Can view</option></select></div>
         <div class="sh-sug" id="sh-sug" role="listbox" hidden></div>
         <p id="sh-err" class="lede" style="color:var(--high);font-size:13px" hidden></p>
@@ -1100,10 +1101,10 @@ function peopleSheet(){
     const ctl = S.isOwner && !me && r!=="owner"
       ? `<select data-role-for="${esc(p.id)}" aria-label="Role for ${esc(p.display_name||"this person")}"><option value="user" ${r==="user"?"selected":""}>User</option><option value="moderator" ${r==="moderator"?"selected":""}>Moderator</option></select>`
       : `<span class="role-badge r-${r}">${ROLE_NAME[r]}</span>`;
-    return `<div class="sh-person">${avatarHTML(p.id, p.display_name||"?")}<div class="sh-name">${esc(p.display_name||"Unnamed user")}${me?" <span class=\"you\">(you)</span>":""}${p.joined_at?`<small>Joined ${fmtDate(p.joined_at)}</small>`:""}</div>${ctl}</div>`;
+    return `<div class="sh-person">${avatarHTML(p.id, p.display_name||"?")}<div class="sh-name">${esc(p.display_name||"Unnamed user")}${me?" <span class=\"you\">(you)</span>":""}<small>${usernameOf(p.id)?`@${esc(usernameOf(p.id))} · `:""}${p.joined_at?`Joined ${fmtDate(p.joined_at)}`:""}</small></div>${ctl}</div>`;
   };
   const draw = () => {
-    const nq = norm(q), shown = list.filter(p=>!nq || norm(p.display_name||"").includes(nq));
+    const nq = norm(q).replace(/^@/,""), shown = list.filter(p=>!nq || norm(p.display_name||"").includes(nq) || norm(usernameOf(p.id)).includes(nq));
     const counts = {owner:0, moderator:0, user:0}; list.forEach(p=>counts[p.role||"user"]++);
     $("#pp-sum").textContent = list.length ? `${list.length} ${list.length===1?"person":"people"} · ${counts.owner+counts.moderator} moderator${counts.owner+counts.moderator===1?"":"s"} · ${counts.user} user${counts.user===1?"":"s"}` : "";
     $("#pp-list").innerHTML = shown.length ? shown.map(row).join("") : `<p class="lede" style="font-size:13px">${list.length ? "No one matches." : "Loading…"}</p>`;
@@ -1130,7 +1131,7 @@ function peopleSheet(){
     <div class="sheet-h"><h3>People</h3><button class="icon-btn" data-close aria-label="Close">${ICON.close}</button></div>
     <div class="sheet-b" data-noautofocus>
       <p class="lede" style="font-size:13px;margin:0" id="pp-sum"></p>
-      <div class="sh-search">${ICON.search}<input id="pp-q" placeholder="Search by name" autocomplete="off" aria-label="Search people by name"></div>
+      <div class="sh-search">${ICON.search}<input id="pp-q" placeholder="Search by name or username" autocomplete="off" aria-label="Search people by name or username"></div>
       <div class="sh-list" id="pp-list"></div>
       <p class="lede" style="font-size:13px" id="pp-note">${S.isOwner ? "As the owner, you can make people moderators or users. Moderators can approve projects and leave review comments." : "Moderators approve projects and leave review comments. Only the owner can change roles."}</p>
     </div>
@@ -2395,18 +2396,29 @@ document.addEventListener("change", e=>{
 document.addEventListener("keydown", e=>{ if(e.key==="Enter" && e.target.matches("tr.row")) e.target.click(); });
 $("#home-btn").addEventListener("click", ()=>{ S.view={name:"history"}; render(); });
 
+/* ---------- Usernames ----------
+   People sign in with a username and password only. Supabase still needs an
+   email for each account, so the app uses a private placeholder address made
+   from the username (never shown, never sent mail): username@USER_DOMAIN. */
+const USER_DOMAIN = "users.eia-assessor.app";
+const normUser = u => String(u||"").trim().toLowerCase().replace(/^@/, "");
+const validUser = u => /^[a-z0-9][a-z0-9._-]{1,28}[a-z0-9]$/.test(u) && !/[._-]{2}/.test(u);
+const userEmail = u => u + "@" + USER_DOMAIN;
+const handleOf = email => { const e = String(email||"").toLowerCase(); return e.endsWith("@" + USER_DOMAIN) ? e.slice(0, -USER_DOMAIN.length - 1) : ""; };
+const usernameOf = id => ((S.sbProfiles||{})[id]||{}).username || "";
+
 /* ---------- Supabase ---------- */
 async function loadAll(){
   const [a, p] = await Promise.all([
     S.sb.from("assessments").select("id,owner,doc,updated_at,access,editors,viewers").order("updated_at",{ascending:false}).limit(1000)
       .then(r => r.error && /access|editors|viewers|column/i.test(r.error.message) ? (S.shareReady = false, S.sb.from("assessments").select("id,owner,doc,updated_at").order("updated_at",{ascending:false}).limit(1000)) : (r.error || (S.shareReady = true), r)),
-    S.sb.from("profiles").select("id,display_name").limit(1000)
+    S.sb.from("profiles").select("*").limit(1000)
   ]);
   if (a.error){ toast("Couldn't load assessments: " + a.error.message); S.ready = true; render(); return; }
   const next = {};
   (a.data||[]).forEach(r=>{ const d = r.doc && withPending(r.id, r.doc); if (!d || !Array.isArray(d.impacts)) return; (next[r.owner] = next[r.owner] || {owner:r.owner, items:[]}).items.push({...d, id:r.id, _share:{access:r.access||"view", editors:r.editors||[], viewers:r.viewers||[]}}); });
   S.docs = next;
-  S.sbProfiles = Object.fromEntries((p.data||[]).map(x=>[x.id, {id:x.id, name:x.display_name||"", avatarUrl:""}]));
+  S.sbProfiles = Object.fromEntries((p.data||[]).map(x=>[x.id, {id:x.id, name:x.display_name||"", username:x.username||"", avatarUrl:""}]));
   S.ready = true; render();
 }
 function sbUpsertOne(a){
@@ -2456,8 +2468,8 @@ function authHTML(){
       <button type="button" data-auth="up" aria-pressed="${mode==="up"}">Create account</button>
     </div>
     <form id="auth-form" style="display:grid;gap:14px" novalidate>
-      <div class="field"><label for="au-email">Email</label><input id="au-email" type="email" autocomplete="email" required value="${esc(S.authEmail||"")}" placeholder="you@example.com"></div>
-      ${mode==="up" ? `<div class="field"><label for="au-name">Your name, as others will see it</label><input id="au-name" autocomplete="name" maxlength="60" value="${esc(S.pendingName||"")}" placeholder="e.g. Mohamed A."></div>` : ""}
+      <div class="field"><label for="au-user">Username</label><input id="au-user" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="30" required value="${esc(S.authUser||"")}" placeholder="${mode==="up"?"e.g. mohamed.ali":"Your username"}">
+        ${mode==="up" ? `<p class="lede" style="font-size:12px;margin:2px 0 0">3–30 characters: letters, numbers, dots, dashes or underscores. You'll use it to sign in, and it can't be changed later.</p>` : ""}</div>
       <div class="field"><label for="au-pass">Password</label><input id="au-pass" type="password" autocomplete="${mode==="up"?"new-password":"current-password"}" minlength="8" required placeholder="${mode==="up"?"At least 8 characters":""}"></div>
       <button class="btn primary" type="submit" id="au-go">${mode==="up"?"Create account":"Sign in"}</button>
       ${mode==="in" ? `<p class="lede" style="font-size:13px">Forgot your password? Ask the person who runs this app to reset it.</p>` : ""}
@@ -2467,24 +2479,30 @@ function authHTML(){
 function bindAuth(){
   const f = $("#auth-form"); if (!f) return;
   const err = m => { const e = $("#au-err"); e.textContent = m; e.hidden = !m; };
-  document.querySelectorAll("[data-auth]").forEach(b=>b.addEventListener("click", ()=>{ S.authEmail = $("#au-email").value.trim(); S.authMode = b.dataset.auth; render(); }));
+  document.querySelectorAll("[data-auth]").forEach(b=>b.addEventListener("click", ()=>{ S.authUser = $("#au-user").value.trim(); S.authMode = b.dataset.auth; render(); }));
   f.addEventListener("submit", async e=>{
     e.preventDefault(); const go = $("#au-go"); go.disabled = true; err("");
     try {
-      const email = $("#au-email").value.trim(), password = $("#au-pass").value;
-      S.authEmail = email;
-      if (!/^\S+@\S+\.\S+$/.test(email)){ err("Enter a valid email address."); return; }
-      if ((S.authMode||"in")==="up"){
-        S.pendingName = $("#au-name").value.trim();
-        if (!S.pendingName){ err("Enter your name so others know who made each assessment."); $("#au-name").focus(); return; }
+      const raw = $("#au-user").value.trim(), password = $("#au-pass").value;
+      S.authUser = raw;
+      const signUp = (S.authMode||"in")==="up";
+      // Older accounts that haven't been switched to usernames can still type their email.
+      const legacy = !signUp && raw.includes("@") && !raw.startsWith("@");
+      const u = normUser(raw);
+      if (!raw){ err("Enter your username."); $("#au-user").focus(); return; }
+      if (!legacy && !validUser(u)){ err(signUp ? "Usernames are 3–30 characters: letters, numbers, dots, dashes or underscores, starting and ending with a letter or number." : "Wrong username or password."); return; }
+      if (!password){ err("Enter your password."); return; }
+      const email = legacy ? raw : userEmail(u);
+      if (signUp){
         if (password.length < 8){ err("Use a password of at least 8 characters."); return; }
-        const {data, error} = await S.sb.auth.signUp({email, password});
-        if (error){ err(/registered|exists/i.test(error.message) ? "An account with this email already exists. Switch to Sign in." : /not allowed|disabled/i.test(error.message) ? "New accounts are closed. Ask the person who runs this app to add you." : error.message); return; }
-        if (!data.session){ err("Account created, but Supabase is still set to confirm emails. In Supabase, turn off Confirm email (Authentication → Sign In / Providers → Email), then sign in."); return; }
+        S.pendingName = u;
+        const {data, error} = await S.sb.auth.signUp({email, password, options:{data:{username:u}}});
+        if (error){ err(/registered|exists/i.test(error.message) ? "That username is taken. Pick another one, or switch to Sign in." : /not allowed|disabled/i.test(error.message) ? "New accounts are closed. Ask the person who runs this app to add you." : /invalid/i.test(error.message) ? "That username can't be used. Try one with only letters and numbers." : error.message); return; }
+        if (!data.session){ err("Account created, but Supabase is still set to confirm emails, which usernames can't do. Ask the app owner to turn off Confirm email (Authentication → Sign In / Providers → Email), then sign in."); return; }
         await afterSignIn(data.session.user);
       } else {
         const {data, error} = await S.sb.auth.signInWithPassword({email, password});
-        if (error){ err(/confirm/i.test(error.message) ? "This account hasn't been confirmed. Turn off Confirm email in Supabase, or ask the app owner to confirm it." : "Wrong email or password."); return; }
+        if (error){ err(/confirm/i.test(error.message) ? "This account hasn't been confirmed. Ask the app owner to turn off Confirm email in Supabase." : "Wrong username or password."); return; }
         await afterSignIn(data.user);
       }
     } finally { if (go.isConnected) go.disabled = false; }
@@ -2495,7 +2513,7 @@ function accountSheet(){
   openSheet(`
     <div class="sheet-h"><h3>Your account</h3><button class="icon-btn" data-close aria-label="Close">${ICON.close}</button></div>
     <form class="sheet-b" id="acc-form" novalidate>
-      <p class="lede" style="font-size:14px">Signed in as <b>${esc(S.myEmail||"")}</b></p>
+      <p class="lede" style="font-size:14px">Signed in as <b>${S.myUser || usernameOf(S.meId) ? "@" + esc(S.myUser || usernameOf(S.meId)) : esc(S.myEmail||"")}</b>${S.myUser ? `<br><span style="font-size:12px">Your username can't be changed. Your display name is what others see.</span>` : ""}</p>
       <div class="field"><label for="acc-name">Display name</label><input id="acc-name" maxlength="60" value="${esc(me.name||"")}"></div>
       <div class="field"><label for="acc-pass">New password</label><input id="acc-pass" type="password" autocomplete="new-password" placeholder="Leave blank to keep your current password"></div>
       <p id="acc-err" class="lede" style="color:var(--high);font-size:13px" hidden></p>
@@ -2516,10 +2534,10 @@ function accountSheet(){
 }
 async function afterSignIn(u){
   if (!u) return;
-  S.needAuth = false; S.meId = u.id; S.myEmail = u.email || ""; S.canWrite = true;
+  S.needAuth = false; S.meId = u.id; S.myEmail = u.email || ""; S.myUser = handleOf(u.email); S.canWrite = true;
   const {data:prof} = await S.sb.from("profiles").select("display_name").eq("id", u.id).maybeSingle();
   if (!prof || !prof.display_name || (S.pendingName && S.pendingName!==prof.display_name)){
-    await S.sb.from("profiles").upsert({id:u.id, display_name: S.pendingName || (prof && prof.display_name) || (u.email||"").split("@")[0], updated_at:new Date().toISOString()});
+    await S.sb.from("profiles").upsert({id:u.id, display_name: S.pendingName || (prof && prof.display_name) || S.myUser || (u.email||"").split("@")[0], updated_at:new Date().toISOString()});
   }
   S.assets = {
     upload: async (file, opts) => {

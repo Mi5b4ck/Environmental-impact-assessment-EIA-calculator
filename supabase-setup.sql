@@ -23,6 +23,32 @@ create policy "Users edit their own profile"
   on public.profiles for update to authenticated
   using (id = (select auth.uid())) with check (id = (select auth.uid()));
 
+-- Usernames: people sign in with a username and password. Supabase still
+-- needs an email per account, so the app uses a private placeholder address,
+-- username@users.eia-assessor.app, which is never shown and never sent mail.
+-- The username is filled in from that address and can't be edited, so it
+-- always matches what people sign in with.
+alter table public.profiles add column if not exists username text;
+create unique index if not exists profiles_username_key on public.profiles (lower(username));
+
+create or replace function public.profile_username() returns trigger
+language plpgsql security definer set search_path = public, auth as $$
+declare e text;
+begin
+  select lower(email) into e from auth.users where id = new.id;
+  if e like '%@users.eia-assessor.app' then
+    new.username := split_part(e, '@', 1);
+  elsif tg_op = 'UPDATE' then
+    new.username := old.username;
+  else
+    new.username := null;
+  end if;
+  return new;
+end $$;
+drop trigger if exists profiles_username on public.profiles;
+create trigger profiles_username before insert or update on public.profiles
+  for each row execute function public.profile_username();
+
 -- 1b. Roles: owner (you), moderators, users --------------------------------
 -- Everyone is a "user" unless listed here. The owner is also a moderator and
 -- is the only person who can make someone a moderator or take it away.
@@ -209,18 +235,19 @@ revoke all on function public.find_user_by_email(text) from public, anon;
 grant execute on function public.find_user_by_email(text) to authenticated;
 
 -- List people in the app for the Share window, filtered by any part of
--- their name or email. Only signed-in users can call it.
+-- their name or username. Only signed-in users can call it. The third
+-- column carries the username (never an email).
 create or replace function public.search_app_users(p_q text default '')
 returns table(id uuid, display_name text, email text)
 language sql stable security definer set search_path = public, auth as $$
-  select u.id, coalesce(p.display_name, ''), u.email::text
+  select u.id, coalesce(nullif(p.display_name, ''), p.username, 'Unnamed user'), coalesce(p.username, '')
     from auth.users u left join public.profiles p on p.id = u.id
    where auth.uid() is not null
      and u.id <> auth.uid()
      and (coalesce(trim(p_q), '') = ''
           or position(lower(trim(p_q)) in lower(coalesce(p.display_name, ''))) > 0
-          or position(lower(trim(p_q)) in lower(coalesce(u.email, ''))) > 0)
-   order by lower(coalesce(nullif(p.display_name, ''), u.email))
+          or position(lower(ltrim(trim(p_q), '@')) in lower(coalesce(p.username, ''))) > 0)
+   order by lower(coalesce(nullif(p.display_name, ''), p.username, ''))
    limit 50;
 $$;
 revoke all on function public.search_app_users(text) from public, anon;
@@ -413,3 +440,54 @@ drop policy if exists "Uploaders delete their own files" on storage.objects;
 create policy "Uploaders delete their own files"
   on storage.objects for delete to authenticated
   using (bucket_id = 'evidence' and (storage.foldername(name))[1] = (select auth.uid())::text);
+
+-- 4. Switch existing accounts to usernames ------------------------------------
+-- Accounts made before usernames were introduced signed in with a real email.
+-- Each one gets a username from the part of its email before the @ (for
+-- example ma1903574@qu.edu.qa becomes ma1903574; a number is added if that is
+-- taken). The real email is kept in account_emails, which app users can't
+-- read; you can see it in the Supabase Table Editor. Safe to run again: only
+-- accounts still using a real email are changed.
+create table if not exists public.account_emails (
+  user_id  uuid primary key references auth.users(id) on delete cascade,
+  email    text not null,
+  moved_at timestamptz not null default now()
+);
+alter table public.account_emails enable row level security;
+revoke all on public.account_emails from anon, authenticated;
+
+do $$
+declare
+  r record; base text; cand text; n int;
+begin
+  for r in select id, email from auth.users
+            where email is not null and lower(email) not like '%@users.eia-assessor.app'
+            order by created_at loop
+    base := regexp_replace(lower(split_part(r.email, '@', 1)), '[^a-z0-9._-]', '', 'g');
+    base := regexp_replace(base, '[._-]{2,}', '.', 'g');
+    base := regexp_replace(base, '^[._-]+|[._-]+$', '', 'g');
+    if base = '' then base := 'user'; end if;
+    if length(base) < 3 then base := rpad(base, 3, '0'); end if;
+    base := regexp_replace(left(base, 26), '[._-]+$', '', 'g');
+    cand := base; n := 1;
+    while exists (select 1 from auth.users where lower(email) = cand || '@users.eia-assessor.app') loop
+      n := n + 1; cand := base || n::text;
+    end loop;
+    insert into public.account_emails (user_id, email) values (r.id, r.email) on conflict (user_id) do nothing;
+    update auth.users set email = cand || '@users.eia-assessor.app' where id = r.id;
+    if to_regclass('auth.identities') is not null then
+      execute 'update auth.identities set identity_data = jsonb_set(coalesce(identity_data, ''{}''::jsonb), ''{email}'', to_jsonb($1::text)) where user_id = $2 and provider = ''email'''
+        using cand || '@users.eia-assessor.app', r.id;
+    end if;
+  end loop;
+end $$;
+
+-- Make sure everyone has a profile, then fill in usernames.
+insert into public.profiles (id, display_name)
+select id, split_part(email, '@', 1) from auth.users
+on conflict (id) do nothing;
+update public.profiles set updated_at = updated_at;
+
+-- Everyone's sign-in username (share each person's with them).
+select coalesce(nullif(p.display_name, ''), '(no name)') as name, p.username as sign_in_username
+  from public.profiles p order by p.username;
